@@ -236,11 +236,25 @@ def mark_zombies(listeners: list[Listener], now: float | None = None, stale_hour
     """A dev server is probably forgotten if it's been up for a day, its folder is gone, its terminal is gone,
     or a newer copy of the same project is running."""
     now = now or time.time()
+    by_pid = {l.pid: l for l in listeners if l.pid}
+
+    def copy_started(l: Listener) -> float | None:
+        """When this copy of the server started: a reloader's or master's workers share its socket (and port)
+        but are part of the same copy, so walk up to the oldest ancestor serving the same project."""
+        seen = {l.pid}
+        while l.ppid in by_pid and l.ppid not in seen:
+            parent = by_pid[l.ppid]
+            if (parent.project_dir, parent.kind) != (l.project_dir, l.kind):
+                break
+            seen.add(l.ppid)
+            l = parent
+        return l.started
+
     newest: dict[tuple[str, str], float] = {}
     for l in listeners:
         if l.category == "dev" and l.project_dir and l.started:
             k = (l.project_dir, l.kind)
-            newest[k] = max(newest.get(k, 0), l.started)
+            newest[k] = max(newest.get(k, 0), copy_started(l) or l.started)
     for l in listeners:
         if l.category != "dev" or not l.mine:
             continue
@@ -252,7 +266,7 @@ def mark_zombies(listeners: list[Listener], now: float | None = None, stale_hour
             reasons.append(f"up for {human_age(now - l.started)}")
         if in_project and l.ppid == 1 and sys.platform != "win32":
             reasons.append("its terminal is gone")
-        if l.project_dir and l.started and newest.get((l.project_dir, l.kind), 0) > l.started + 1:
+        if l.project_dir and l.started and newest.get((l.project_dir, l.kind), 0) > (copy_started(l) or l.started) + 1:
             reasons.append("a newer copy is running")
         l.zombie = ", ".join(reasons) or None
 
