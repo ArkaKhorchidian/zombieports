@@ -75,6 +75,20 @@ def test_mark_zombies(tmp_path):
         assert z[5173] == "its terminal is gone"
 
 
+def test_workers_are_not_a_newer_copy_of_their_parent():
+    # uvicorn --reload / gunicorn: the parent binds the port and a worker it (re)spawned later serves it too
+    now = time.time()
+    parent = L(8000, pid=200, ppid=50, kind="Uvicorn", started=now - 600)
+    worker = L(8000, pid=201, ppid=200, kind="Uvicorn", started=now - 30)
+    other = L(8001, pid=300, ppid=50, kind="Uvicorn", project_dir="/code/api", started=now - 900)
+    newer = L(8002, pid=301, ppid=50, kind="Uvicorn", project_dir="/code/api", started=now - 60)
+    newer_worker = L(8002, pid=302, ppid=301, kind="Uvicorn", project_dir="/code/api", started=now - 5)
+    ls = [parent, worker, other, newer, newer_worker]
+    scan.mark_zombies(ls, now=now)
+    assert parent.zombie is None and worker.zombie is None
+    assert other.zombie == "a newer copy is running" and newer.zombie is None and newer_worker.zombie is None
+
+
 def test_human():
     assert [scan.human_age(x) for x in (5, 300, 3 * 3600 + 120, 2 * 86400 + 5 * 3600, None)] == \
         ["5s", "5m", "3h 02m", "2d 5h", "?"]
